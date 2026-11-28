@@ -145,7 +145,7 @@ export class FakeDiscordServer {
 	readonly applicationId = SnowflakeUtil.generate().toString();
 	readonly botUserId = this.applicationId;
 	private guildName = "テストサーバー";
-	private ownerId: string = this.botUserId;
+	private ownerId: string = this.nextId();
 	/** Bot が入力中の表示を出した記録 */
 	readonly typings: { channelId: string; at: number }[] = [];
 
@@ -178,6 +178,12 @@ export class FakeDiscordServer {
 			id: this.botUserId,
 			name: "hare",
 			bot: true,
+			roleIds: [],
+		});
+		this.members.set(this.ownerId, {
+			id: this.ownerId,
+			name: "owner",
+			bot: false,
 			roleIds: [],
 		});
 	}
@@ -514,6 +520,13 @@ export class FakeDiscordServer {
 
 		const failure = this.failures.find((item) => item.matcher(request));
 		if (failure) throw this.error(request, failure.code, 403);
+
+		// Bot には管理者権限を与えないため、見えないチャンネルは操作できない
+		const channelId = request.fullRoute.match(/^\/channels\/(\d+)/)?.[1];
+		const channel = channelId ? this.channels.get(channelId) : undefined;
+		if (channel && !canView(channel, this.guildId, this.botUserId)) {
+			throw this.error(request, RESTJSONErrorCodes.MissingAccess, 403);
+		}
 
 		return this.route(request);
 	}

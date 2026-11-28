@@ -213,12 +213,7 @@ export class Room {
 					name: "専用チャット",
 					type: ChannelType.GuildText,
 					parent: category,
-					permissionOverwrites: [
-						{
-							id: this._guild.id, // @everyone
-							deny: ["ViewChannel"],
-						},
-					],
+					permissionOverwrites: this.textChannelOverwrites(this.allowedMemberIds([])),
 				}),
 				this.channelManager.create({
 					name: this._game.name,
@@ -330,7 +325,7 @@ export class Room {
 		const textChannel = this.channelManager.resolve(this.textChannelId);
 		if (!textChannel || textChannel.type !== ChannelType.GuildText) return;
 
-		const currentViewerIds = new Set(
+		const currentIds = new Set(
 			textChannel.permissionOverwrites.cache
 				.filter(
 					(overwrite) =>
@@ -342,31 +337,43 @@ export class Room {
 
 		let baseIds: Iterable<Snowflake> = [];
 		if (this._reserved) baseIds = await this.fetchSubscriberIds();
-		else if (!reset) baseIds = currentViewerIds;
-		const viewerIds = new Set([...baseIds, ...this.members.keys()]);
+		else if (!reset) baseIds = currentIds;
+		const allowedIds = this.allowedMemberIds([...baseIds, ...this.members.keys()]);
 
-		if (
-			viewerIds.size === currentViewerIds.size &&
-			[...viewerIds].every((id) => currentViewerIds.has(id))
-		) {
+		if (allowedIds.size === currentIds.size && [...allowedIds].every((id) => currentIds.has(id))) {
 			return;
 		}
 
 		try {
-			// キャッシュにないユーザーは discord.js が上書きの種類を判別できないため、種類を指定する
-			await textChannel.permissionOverwrites.set([
-				{ id: this._guild.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
-				...[...viewerIds].map((id) => ({
-					id,
-					type: OverwriteType.Member,
-					allow: [PermissionFlagsBits.ViewChannel],
-				})),
-			]);
+			await textChannel.permissionOverwrites.set(this.textChannelOverwrites(allowedIds));
 		} catch (error) {
 			// 同期中にルームが削除された
 			if (isUnknownChannelError(error)) return;
 			throw error;
 		}
+	}
+
+	/**
+	 * 専用チャットの閲覧を許可するメンバー
+	 * 管理者権限のない Bot は見えないチャンネルを編集・削除できないため、閲覧者に Bot 自身を加える
+	 */
+	private allowedMemberIds(viewerIds: Iterable<Snowflake>): Set<Snowflake> {
+		return new Set([...viewerIds, this._guild.client.user.id]);
+	}
+
+	/**
+	 * 専用チャットの権限の上書き（@everyone から隠し、許可したメンバーにだけ見せる）
+	 * キャッシュにないユーザーは discord.js が上書きの種類を判別できないため、種類を指定する
+	 */
+	private textChannelOverwrites(allowedIds: Iterable<Snowflake>) {
+		return [
+			{ id: this._guild.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
+			...[...allowedIds].map((id) => ({
+				id,
+				type: OverwriteType.Member,
+				allow: [PermissionFlagsBits.ViewChannel],
+			})),
+		];
 	}
 
 	/**
