@@ -466,6 +466,7 @@ export class Room {
 			await voiceState.setChannel(targetVcId);
 			return true;
 		} catch {
+			// メンバーが直前に自分で移動・切断しただけでも失敗するため、失敗は戻り値だけで伝える
 			return false;
 		}
 	}
