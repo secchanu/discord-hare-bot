@@ -10,12 +10,19 @@ const env = {
 
 describe("設定の読み込み", () => {
 	it("環境変数から設定を読み込む", () => {
-		expect(loadConfig({ ...env, DISCORD_IGNORE_ROLES: "333:管理者" })).toEqual({
+		expect(
+			loadConfig({
+				...env,
+				DISCORD_IGNORE_ROLES: "333:管理者",
+				DISCORD_VIEWER_ROLES: "444:モデレーター",
+			}),
+		).toEqual({
 			botToken: "token",
 			guildId: "guild-1",
 			readyChannelId: "111",
 			wantedChannelId: "222",
 			ignoreRoleIds: ["333"],
+			viewerRoleIds: ["444"],
 		});
 	});
 
@@ -33,6 +40,10 @@ describe("設定の読み込み", () => {
 
 	it("除外ロールが未設定の場合は、除外するロールはない", () => {
 		expect(loadConfig(env).ignoreRoleIds).toEqual([]);
+	});
+
+	it("専用チャットを常に見られるロールが未設定の場合は、そのロールはない", () => {
+		expect(loadConfig(env).viewerRoleIds).toEqual([]);
 	});
 
 	it("Claude API のキーがある場合は、ゲームの質問に答える機能を使う", () => {

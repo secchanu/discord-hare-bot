@@ -31,6 +31,14 @@ describe("イベントのルームの作成", () => {
 		expect(event.channelId).toBe(room.voiceChannel.id);
 	});
 
+	it("イベントのルームの専用チャットも、常に見られるロールのメンバーには見える", async () => {
+		const moderator = world.addMember("moderator", { roles: [world.viewerRole] });
+
+		const { room } = await createEventRoom();
+
+		expect(moderator.canView(room.textChannel)).toBe(true);
+	});
+
 	it("準備チャンネル以外を場所にしたイベントでは、ルームを作らない", async () => {
 		await world.createScheduledEvent("大会", world.addVoiceChannel("雑談"));
 

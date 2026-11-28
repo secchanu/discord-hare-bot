@@ -9,6 +9,8 @@ interface BotConfig {
 	readyChannelId: string;
 	wantedChannelId: string;
 	ignoreRoleIds: string[];
+	// 専用チャットを常に見られるロール
+	viewerRoleIds: string[];
 	// ゲームの質問に答える機能の設定
 	// Claude API のキーがあるときだけ使う
 	assistant?: AssistantConfig;
@@ -26,10 +28,10 @@ interface AssistantConfig {
 const DEFAULT_ASSISTANT_MODEL = "claude-opus-5-5";
 
 /**
- * 除外ロールの環境変数からロールIDを取り出す
+ * ロールを並べる環境変数からロールIDを取り出す
  * 形式は "id:説明,id:説明,..." で、説明は人が読むためのものなので読み捨てる
  */
-function parseIgnoreRoleIds(envValue: string | undefined): string[] {
+function parseRoleIds(envValue: string | undefined): string[] {
 	if (!envValue) return [];
 
 	return envValue
@@ -47,7 +49,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BotConfig {
 		guildId: env.DISCORD_GUILD_ID || "",
 		readyChannelId: env.DISCORD_READY_CHANNEL_ID || "",
 		wantedChannelId: env.DISCORD_WANTED_CHANNEL_ID || "",
-		ignoreRoleIds: parseIgnoreRoleIds(env.DISCORD_IGNORE_ROLES),
+		ignoreRoleIds: parseRoleIds(env.DISCORD_IGNORE_ROLES),
+		viewerRoleIds: parseRoleIds(env.DISCORD_VIEWER_ROLES),
 		assistant: env.ANTHROPIC_API_KEY
 			? {
 					anthropicApiKey: env.ANTHROPIC_API_KEY,

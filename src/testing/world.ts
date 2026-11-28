@@ -57,6 +57,7 @@ export class World {
 	readonly server = new FakeDiscordServer();
 	readonly claudeFiles = new FakeClaudeFiles();
 	readonly ignoredRole: RoleState;
+	readonly viewerRole: RoleState;
 	readonly readyChannel: ChannelState;
 	readonly wantedChannel: ChannelState;
 	readonly generalChannel: ChannelState;
@@ -74,6 +75,7 @@ export class World {
 		private mcpUrl?: string,
 	) {
 		this.ignoredRole = this.server.addRole("管理者");
+		this.viewerRole = this.server.addRole("モデレーター");
 		const readyCategory = this.server.addChannel({
 			type: ChannelType.GuildCategory,
 			name: "READY",
@@ -101,6 +103,7 @@ export class World {
 			readyChannelId: this.readyChannel.id,
 			wantedChannelId: this.wantedChannel.id,
 			ignoreRoleIds: [this.ignoredRole.id],
+			viewerRoleIds: [this.viewerRole.id],
 			assistant: this.claude && {
 				anthropicApiKey: "key",
 				model: "test-model",
@@ -295,7 +298,7 @@ export class Member {
 
 	canView(channel: ChannelState): boolean {
 		const current = this.world.channel(channel.id) ?? channel;
-		return canView(current, this.world.server.guildId, this.id);
+		return canView(current, this.world.server.guildId, this.id, this.state.roleIds);
 	}
 
 	async joinVoice(channel: ChannelState): Promise<void> {

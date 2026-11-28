@@ -11,7 +11,7 @@ import type { GameManager } from "../games/GameManager";
 import type { Game } from "../games/types";
 import { Room } from "./Room";
 import type { RoomStore } from "./RoomStore";
-import type { RoomHooks, RoomManagerHooks } from "./types";
+import type { RoomHooks, RoomManagerHooks, RoomSettings } from "./types";
 
 // 初期ゲームの判定で遡る募集メッセージの数
 const WANTED_LOOKUP_LIMIT = 50;
@@ -21,6 +21,7 @@ const WANTED_LOOKUP_LIMIT = 50;
  */
 export class RoomManager {
 	private rooms = new Collection<Snowflake, Room>();
+	private readonly roomSettings: RoomSettings;
 	private readonly roomHooks: RoomHooks;
 
 	constructor(
@@ -29,6 +30,7 @@ export class RoomManager {
 		private config: BotConfig,
 		private hooks: RoomManagerHooks = {},
 	) {
+		this.roomSettings = { viewerRoleIds: config.viewerRoleIds };
 		this.roomHooks = {
 			persist: (room) => {
 				if (!room.id) return;
@@ -86,6 +88,7 @@ export class RoomManager {
 					ownerId: owner.id,
 					game,
 				},
+				this.roomSettings,
 				this.roomHooks,
 			);
 
@@ -113,6 +116,7 @@ export class RoomManager {
 				reserved: true,
 				eventId: options.eventId,
 			},
+			this.roomSettings,
 			this.roomHooks,
 		);
 
@@ -269,7 +273,7 @@ export class RoomManager {
 				}
 
 				const game = this.gameManager.getGame(roomData.gameId) ?? this.gameManager.getDefaultGame();
-				const room = Room.fromData(guild, roomData, game, this.roomHooks);
+				const room = Room.fromData(guild, roomData, game, this.roomSettings, this.roomHooks);
 
 				this.rooms.set(roomData.id, room);
 				recoveredCount++;

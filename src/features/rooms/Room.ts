@@ -13,7 +13,7 @@ import {
 	type VoiceState,
 } from "discord.js";
 import { defaultGame, type Game } from "../games/types";
-import type { CreateRoomOptions, RoomData, RoomHooks } from "./types";
+import type { CreateRoomOptions, RoomData, RoomHooks, RoomSettings } from "./types";
 
 // イベントの参加登録者を1回の API 呼び出しで取得できる最大数
 const SUBSCRIBER_PAGE_SIZE = 100;
@@ -25,6 +25,7 @@ const SUBSCRIBER_PAGE_SIZE = 100;
 export class Room {
 	private readonly _guild: Guild;
 	private channelManager: GuildChannelManager;
+	private settings: RoomSettings;
 	private hooks: RoomHooks;
 	private hostname: string;
 	private ownerId?: Snowflake;
@@ -49,9 +50,10 @@ export class Room {
 	// 実行中の削除処理（削除中の呼び出しで共有する）
 	private deletion?: Promise<boolean>;
 
-	constructor(guild: Guild, options: CreateRoomOptions, hooks: RoomHooks) {
+	constructor(guild: Guild, options: CreateRoomOptions, settings: RoomSettings, hooks: RoomHooks) {
 		this._guild = guild;
 		this.channelManager = guild.channels;
+		this.settings = settings;
 		this.hooks = hooks;
 		this.hostname = options.hostname;
 		this.ownerId = options.ownerId;
@@ -91,7 +93,13 @@ export class Room {
 	 * 永続化したデータからルームを復元する
 	 * ゲームの解決は呼び出し側（RoomManager）が行う
 	 */
-	static fromData(guild: Guild, data: RoomData, game: Game, hooks: RoomHooks): Room {
+	static fromData(
+		guild: Guild,
+		data: RoomData,
+		game: Game,
+		settings: RoomSettings,
+		hooks: RoomHooks,
+	): Room {
 		const room = new Room(
 			guild,
 			{
@@ -101,6 +109,7 @@ export class Room {
 				eventId: data.eventId,
 				game,
 			},
+			settings,
 			hooks,
 		);
 
@@ -362,12 +371,17 @@ export class Room {
 	}
 
 	/**
-	 * 専用チャットの権限の上書き（@everyone から隠し、許可したメンバーにだけ見せる）
+	 * 専用チャットの権限の上書き（@everyone から隠し、常に見られるロールと許可したメンバーにだけ見せる）
 	 * キャッシュにないユーザーは discord.js が上書きの種類を判別できないため、種類を指定する
 	 */
 	private textChannelOverwrites(allowedIds: Iterable<Snowflake>) {
 		return [
 			{ id: this._guild.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
+			...this.settings.viewerRoleIds.map((id) => ({
+				id,
+				type: OverwriteType.Role,
+				allow: [PermissionFlagsBits.ViewChannel],
+			})),
 			...[...allowedIds].map((id) => ({
 				id,
 				type: OverwriteType.Member,

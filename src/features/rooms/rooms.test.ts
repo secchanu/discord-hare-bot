@@ -35,6 +35,14 @@ describe("ルームの作成", () => {
 		expect(bob.canView(room.textChannel)).toBe(false);
 	});
 
+	it("専用チャットを常に見られるロールのメンバーには、ルームにいなくても見える", async () => {
+		const moderator = world.addMember("moderator", { roles: [world.viewerRole] });
+
+		const room = await world.addMember("alice").createRoom();
+
+		expect(moderator.canView(room.textChannel)).toBe(true);
+	});
+
 	it("募集をしていない場合、ボイスチャンネル名はデフォルトのゲーム名になる", async () => {
 		const room = await world.addMember("alice").createRoom();
 

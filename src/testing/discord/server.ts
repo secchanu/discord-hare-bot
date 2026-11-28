@@ -1171,15 +1171,26 @@ export class InteractionRecord {
 
 /**
  * ユーザーから見たチャンネルの閲覧可否
- * 権限の上書きのうち @everyone とメンバー個別の設定だけを評価する
+ * Discord と同じく、権限の上書きを @everyone・メンバーのロールすべて・メンバー個別の順に、それぞれ拒否のあとに許可を当てて評価する
+ * ロールの権限は評価しない
  */
-export function canView(channel: ChannelState, everyoneId: string, memberId: string): boolean {
+export function canView(
+	channel: ChannelState,
+	everyoneId: string,
+	memberId: string,
+	roleIds: string[] = [],
+): boolean {
+	const overwritesOf = (type: OverwriteType, ids: string[]) =>
+		channel.overwrites.filter((item) => item.type === type && ids.includes(item.id));
+
 	let visible = true;
-	for (const id of [everyoneId, memberId]) {
-		const overwrite = channel.overwrites.find((item) => item.id === id);
-		if (!overwrite) continue;
-		if (overwrite.deny & PermissionFlagsBits.ViewChannel) visible = false;
-		if (overwrite.allow & PermissionFlagsBits.ViewChannel) visible = true;
+	for (const overwrites of [
+		overwritesOf(OverwriteType.Role, [everyoneId]),
+		overwritesOf(OverwriteType.Role, roleIds),
+		overwritesOf(OverwriteType.Member, [memberId]),
+	]) {
+		if (overwrites.some((item) => item.deny & PermissionFlagsBits.ViewChannel)) visible = false;
+		if (overwrites.some((item) => item.allow & PermissionFlagsBits.ViewChannel)) visible = true;
 	}
 	return visible;
 }

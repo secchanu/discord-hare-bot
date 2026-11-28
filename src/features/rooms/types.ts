@@ -35,6 +35,14 @@ export interface CreateRoomOptions {
 }
 
 /**
+ * すべてのルームに共通する設定
+ */
+export interface RoomSettings {
+	// 専用チャットを常に見られるロール
+	viewerRoleIds: Snowflake[];
+}
+
+/**
  * RoomManager から外部へ委譲する処理
  */
 export interface RoomManagerHooks {
