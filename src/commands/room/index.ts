@@ -2,6 +2,8 @@ import { SlashCommandBuilder } from "discord.js";
 import { DISCORD_LIMITS } from "../../constants";
 import type { CommandHandler } from "../types";
 import { handleGame } from "./game";
+import { handleInvite } from "./invite";
+import { handleLock } from "./lock";
 import { handleSync } from "./sync";
 import { handleVc } from "./vc";
 
@@ -33,6 +35,22 @@ export const roomCommand: CommandHandler = {
 				.addRoleOption((option) =>
 					option.setName("game").setDescription("ゲーム").setRequired(true),
 				),
+		)
+		.addSubcommand((subcommand) =>
+			subcommand
+				.setName("lock")
+				.setDescription("専用チャットが見えるメンバーだけがVCに入れるようにする（ブースター限定）"),
+		)
+		.addSubcommand((subcommand) =>
+			subcommand.setName("unlock").setDescription("誰でもVCに入れるように戻す"),
+		)
+		.addSubcommand((subcommand) =>
+			subcommand
+				.setName("invite")
+				.setDescription("メンバーに専用チャットを見せ、ロック中のVCにも入れるようにする")
+				.addUserOption((option) =>
+					option.setName("member").setDescription("招待するメンバー").setRequired(true),
+				),
 		),
 
 	async execute(interaction, ctx) {
@@ -47,6 +65,15 @@ export const roomCommand: CommandHandler = {
 				break;
 			case "game":
 				await handleGame(interaction, ctx);
+				break;
+			case "lock":
+				await handleLock(interaction, ctx, true);
+				break;
+			case "unlock":
+				await handleLock(interaction, ctx, false);
+				break;
+			case "invite":
+				await handleInvite(interaction, ctx);
 				break;
 		}
 	},

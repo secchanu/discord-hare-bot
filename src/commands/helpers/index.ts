@@ -11,6 +11,8 @@ import {
 
 // 複数のコマンドで共通の応答メッセージ
 export const ROOM_ONLY_MESSAGE = "このコマンドはルーム内でのみ使用できます";
+export const EVENT_ROOM_MESSAGE =
+	"イベントのルームでは使えません\nイベントに「興味あり」を付けた人には専用チャットが見えます";
 export const TIMEOUT_MESSAGE = "タイムアウトしました";
 export const MOVE_FAILED_MESSAGE = "移動できなかったメンバーがいます";
 

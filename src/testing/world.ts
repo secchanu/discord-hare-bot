@@ -7,6 +7,7 @@ import {
 	Events,
 	GuildScheduledEventStatus,
 	InteractionType,
+	PermissionFlagsBits,
 } from "discord.js";
 import { vi } from "vitest";
 import type { BotConfig } from "../bot/config";
@@ -20,9 +21,9 @@ import type { RoomData } from "../features/rooms/types";
 import {
 	type AttachmentState,
 	type ChannelState,
-	canView,
 	FakeDiscordServer,
 	type InteractionRecord,
+	isAllowed,
 	type MemberState,
 	type MessageState,
 	type RoleState,
@@ -296,9 +297,24 @@ export class Member {
 		return `<@${this.id}>`;
 	}
 
+	/**
+	 * サーバーをブーストする
+	 */
+	boost(): void {
+		this.state.premiumSince = new Date().toISOString();
+	}
+
 	canView(channel: ChannelState): boolean {
+		return this.isAllowed(channel, PermissionFlagsBits.ViewChannel);
+	}
+
+	canConnect(channel: ChannelState): boolean {
+		return this.isAllowed(channel, PermissionFlagsBits.Connect);
+	}
+
+	private isAllowed(channel: ChannelState, permission: bigint): boolean {
 		const current = this.world.channel(channel.id) ?? channel;
-		return canView(current, this.world.server.guildId, this.id, this.state.roleIds);
+		return isAllowed(current, permission, this.world.server.guildId, this.id, this.state.roleIds);
 	}
 
 	async joinVoice(channel: ChannelState): Promise<void> {
@@ -360,7 +376,7 @@ export class Member {
 	async run(
 		command: string,
 		channel: ChannelState,
-		options: Record<string, string | number | RoleState> = {},
+		options: Record<string, string | number | RoleState | Member> = {},
 	): Promise<CommandRun> {
 		const [name, subcommand] = command.split(" ");
 		const definition = this.world.server.command(name) as CommandDefinition | undefined;
@@ -369,6 +385,8 @@ export class Member {
 			: definition?.options;
 
 		const resolvedRoles: Record<string, unknown> = {};
+		const resolvedUsers: Record<string, unknown> = {};
+		const resolvedMembers: Record<string, unknown> = {};
 		const rawOptions = Object.entries(options).map(([optionName, value]) => {
 			const optionDefinition = optionDefinitions?.find((option) => option.name === optionName);
 			const type = optionDefinition?.type ?? ApplicationCommandOptionType.String;
@@ -379,6 +397,11 @@ export class Member {
 			) {
 				// Discord のクライアントが送信できるのは、コマンドの定義の範囲内の値だけ
 				throw new RangeError(`${command} の ${optionName} に ${value} は指定できません`);
+			}
+			if (value instanceof Member) {
+				resolvedUsers[value.id] = this.world.server.rawUser(value.id);
+				resolvedMembers[value.id] = this.world.server.rawMember(value.id);
+				return { name: optionName, type, value: value.id };
 			}
 			if (typeof value === "object") {
 				resolvedRoles[value.id] = this.world.server.rawRole(value);
@@ -403,7 +426,7 @@ export class Member {
 							},
 						]
 					: rawOptions,
-				resolved: { roles: resolvedRoles },
+				resolved: { roles: resolvedRoles, users: resolvedUsers, members: resolvedMembers },
 			},
 		});
 		await this.world.settle();

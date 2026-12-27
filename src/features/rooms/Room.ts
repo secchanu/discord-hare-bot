@@ -5,10 +5,12 @@ import {
 	type Guild,
 	type GuildChannelManager,
 	type GuildMember,
+	type OverwriteData,
 	OverwriteType,
 	PermissionFlagsBits,
 	RESTJSONErrorCodes,
 	type Snowflake,
+	type TextChannel,
 	type VoiceBasedChannel,
 	type VoiceState,
 } from "discord.js";
@@ -32,6 +34,7 @@ export class Room {
 	private _game: Game;
 	private createdAt: Date;
 	private _reserved: boolean;
+	private _locked = false;
 
 	public readonly eventId?: Snowflake;
 
@@ -40,8 +43,8 @@ export class Room {
 	private _voiceChannelId?: Snowflake;
 	private additionalVoiceChannelIds: Snowflake[] = [];
 
-	// 専用チャットの閲覧者の同期を1つずつ実行するための、最後に要求された同期
-	private viewerSync: Promise<void> = Promise.resolve();
+	// 専用チャットとボイスチャンネルの権限の同期を1つずつ実行するための、最後に要求された同期
+	private permissionSync: Promise<void> = Promise.resolve();
 
 	// 連続したボイスチャンネル名の変更を最新の名前にまとめるための状態
 	private desiredVoiceChannelName?: string;
@@ -78,6 +81,7 @@ export class Room {
 			ownerId: this.ownerId,
 			gameId: this._game.id,
 			reserved: this._reserved,
+			locked: this._locked,
 			createdAt: this.createdAt.toISOString(),
 			channels: {
 				categoryId: this.categoryId,
@@ -118,6 +122,7 @@ export class Room {
 		room._voiceChannelId = data.channels.voiceChannelId;
 		room.additionalVoiceChannelIds = [...data.channels.additionalVoiceChannelIds];
 		room.createdAt = new Date(data.createdAt);
+		room._locked = data.locked ?? false;
 
 		return room;
 	}
@@ -150,6 +155,15 @@ export class Room {
 	}
 
 	/**
+	 * 専用チャット
+	 */
+	get textChannel(): TextChannel | undefined {
+		if (!this.textChannelId) return undefined;
+		const channel = this.channelManager.resolve(this.textChannelId);
+		return channel?.type === ChannelType.GuildText ? channel : undefined;
+	}
+
+	/**
 	 * メインのボイスチャンネル
 	 */
 	get voiceChannel(): VoiceBasedChannel | undefined {
@@ -166,14 +180,20 @@ export class Room {
 	}
 
 	/**
-	 * ルームのボイスチャンネルにいる Bot 以外のメンバー
+	 * メインと追加のボイスチャンネル
 	 */
-	get members(): Collection<Snowflake, GuildMember> {
-		const voiceChannels = [this._voiceChannelId, ...this.additionalVoiceChannelIds]
+	private get voiceChannels(): VoiceBasedChannel[] {
+		return [this._voiceChannelId, ...this.additionalVoiceChannelIds]
 			.filter((id): id is Snowflake => Boolean(id))
 			.map((id) => this.channelManager.resolve(id))
 			.filter((ch): ch is VoiceBasedChannel => Boolean(ch?.isVoiceBased()));
+	}
 
+	/**
+	 * ルームのボイスチャンネルにいる Bot 以外のメンバー
+	 */
+	get members(): Collection<Snowflake, GuildMember> {
+		const voiceChannels = this.voiceChannels;
 		const collection = new Collection<Snowflake, GuildMember>();
 		if (!voiceChannels.length) return collection;
 
@@ -307,64 +327,108 @@ export class Room {
 	 * 予約中（イベントが有効な間）のルームの閲覧者は、イベントの参加登録者と今ボイスチャンネルにいるメンバー
 	 * それ以外のルームの閲覧者は、今見えているメンバーと今ボイスチャンネルにいるメンバー
 	 * 閲覧者は同期のたびに Discord から決め直すため、取りこぼした変化も次の同期で反映される
+	 * ロック中は、ボイスチャンネルに入れるメンバーも閲覧者にそろえる
 	 */
 	syncViewers(): Promise<void> {
-		return this.enqueueViewerSync(false);
+		return this.enqueueSync(() => this.applyViewers());
 	}
 
 	/**
 	 * 専用チャットの閲覧者を、今見えているメンバーを含めずに決め直す
 	 */
 	resetViewers(): Promise<void> {
-		return this.enqueueViewerSync(true);
+		return this.enqueueSync(() => this.applyViewers({ reset: true }));
+	}
+
+	/**
+	 * メンバーを招待し、専用チャットの閲覧者に加える
+	 * 予約中のルームの閲覧者は参加登録者から決め直すため、招待しても次の同期で外れる
+	 */
+	invite(memberId: Snowflake): Promise<void> {
+		return this.enqueueSync(() => this.applyViewers({ invitedId: memberId }));
+	}
+
+	/**
+	 * ロックを切り替え、ボイスチャンネルに反映する
+	 * 反映に失敗してもやり直せるよう、状態が変わらなくても同期する
+	 */
+	setLocked(locked: boolean): Promise<void> {
+		if (this._locked !== locked) {
+			this._locked = locked;
+			this.hooks.persist(this);
+		}
+		return this.syncViewers();
 	}
 
 	/**
 	 * 同期を、前の同期が終わってから実行する
 	 * 同期は実行時の状態から閲覧者を決めるため、古い状態の反映が新しい状態の反映を上書きしない
 	 */
-	private enqueueViewerSync(reset: boolean): Promise<void> {
-		const sync = this.viewerSync.catch(() => {}).then(() => this.applyViewers(reset));
-		this.viewerSync = sync;
+	private enqueueSync(apply: () => Promise<void>): Promise<void> {
+		const sync = this.permissionSync.catch(() => {}).then(apply);
+		this.permissionSync = sync;
 		return sync;
 	}
 
-	private async applyViewers(reset: boolean): Promise<void> {
-		if (!this.textChannelId) return;
-		const textChannel = this.channelManager.resolve(this.textChannelId);
-		if (!textChannel || textChannel.type !== ChannelType.GuildText) return;
+	private async applyViewers(
+		options: { reset?: boolean; invitedId?: Snowflake } = {},
+	): Promise<void> {
+		const textChannel = this.textChannel;
+		if (!textChannel) return;
 
-		const currentIds = new Set(
-			textChannel.permissionOverwrites.cache
-				.filter(
-					(overwrite) =>
-						overwrite.type === OverwriteType.Member &&
-						overwrite.allow.has(PermissionFlagsBits.ViewChannel),
-				)
-				.map((overwrite) => overwrite.id),
-		);
+		const currentIds = memberIdsAllowed(textChannel, PermissionFlagsBits.ViewChannel);
 
 		let baseIds: Iterable<Snowflake> = [];
 		if (this._reserved) baseIds = await this.fetchSubscriberIds();
-		else if (!reset) baseIds = currentIds;
-		const allowedIds = this.allowedMemberIds([...baseIds, ...this.members.keys()]);
+		else if (!options.reset) baseIds = currentIds;
+		const allowedIds = this.allowedMemberIds([
+			...baseIds,
+			...this.members.keys(),
+			...(options.invitedId ? [options.invitedId] : []),
+		]);
 
-		if (allowedIds.size === currentIds.size && [...allowedIds].every((id) => currentIds.has(id))) {
-			return;
+		if (!hasSameIds(allowedIds, currentIds)) {
+			await this.setOverwrites(textChannel, this.textChannelOverwrites(allowedIds));
 		}
+		await this.applyLock(allowedIds);
+	}
 
+	/**
+	 * すべてのボイスチャンネルの権限を、ロックの状態と入れるメンバーにそろえる
+	 */
+	private async applyLock(allowedIds: Set<Snowflake>): Promise<void> {
+		await Promise.all(
+			this.voiceChannels.map(async (channel) => {
+				const closed =
+					channel.permissionOverwrites.cache
+						.get(this._guild.id)
+						?.deny.has(PermissionFlagsBits.Connect) ?? false;
+				const applied = this._locked
+					? closed && hasSameIds(allowedIds, memberIdsAllowed(channel, PermissionFlagsBits.Connect))
+					: !closed;
+				if (!applied) await this.setOverwrites(channel, this.voiceChannelOverwrites(allowedIds));
+			}),
+		);
+	}
+
+	/**
+	 * チャンネルの権限の上書きを置き換える（同期中に削除されたチャンネルは無視する）
+	 */
+	private async setOverwrites(
+		channel: TextChannel | VoiceBasedChannel,
+		overwrites: OverwriteData[],
+	): Promise<void> {
 		try {
-			await textChannel.permissionOverwrites.set(this.textChannelOverwrites(allowedIds));
+			await channel.permissionOverwrites.set(overwrites);
 		} catch (error) {
-			// 同期中にルームが削除された
 			if (isUnknownChannelError(error)) return;
 			throw error;
 		}
 	}
 
 	/**
-	 * 専用チャットの閲覧を許可するメンバー
-	 * 管理者権限のない Bot は見えないチャンネルを編集・削除できないため、閲覧者に Bot 自身を加える
+	 * 専用チャットの閲覧と、ロック中のボイスチャンネルへの接続を許可するメンバー
+	 * 管理者権限のない Bot は、見えないチャンネルや接続できないボイスチャンネルを編集・削除できないため、Bot 自身を加える
 	 */
 	private allowedMemberIds(viewerIds: Iterable<Snowflake>): Set<Snowflake> {
 		return new Set([...viewerIds, this._guild.client.user.id]);
@@ -374,7 +438,7 @@ export class Room {
 	 * 専用チャットの権限の上書き（@everyone から隠し、常に見られるロールと許可したメンバーにだけ見せる）
 	 * キャッシュにないユーザーは discord.js が上書きの種類を判別できないため、種類を指定する
 	 */
-	private textChannelOverwrites(allowedIds: Iterable<Snowflake>) {
+	private textChannelOverwrites(allowedIds: Iterable<Snowflake>): OverwriteData[] {
 		return [
 			{ id: this._guild.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
 			...this.settings.viewerRoleIds.map((id) => ({
@@ -388,6 +452,31 @@ export class Room {
 				allow: [PermissionFlagsBits.ViewChannel],
 			})),
 		];
+	}
+
+	/**
+	 * ボイスチャンネルの権限の上書き（ロック中は、許可したメンバーだけが接続できる）
+	 */
+	private voiceChannelOverwrites(allowedIds: Iterable<Snowflake>): OverwriteData[] {
+		if (!this._locked) return [];
+		return [
+			{ id: this._guild.id, type: OverwriteType.Role, deny: [PermissionFlagsBits.Connect] },
+			...[...allowedIds].map((id) => ({
+				id,
+				type: OverwriteType.Member,
+				allow: [PermissionFlagsBits.Connect],
+			})),
+		];
+	}
+
+	/**
+	 * 今の専用チャットの閲覧者
+	 */
+	private currentViewerIds(): Set<Snowflake> {
+		const textChannel = this.textChannel;
+		return this.allowedMemberIds(
+			textChannel ? memberIdsAllowed(textChannel, PermissionFlagsBits.ViewChannel) : [],
+		);
 	}
 
 	/**
@@ -441,9 +530,15 @@ export class Room {
 						type: ChannelType.GuildVoice,
 						parent: this.categoryId,
 						bitrate: this._guild.maximumBitrate,
+						// 指定しなければ、カテゴリーの権限を引き継ぐ
+						permissionOverwrites: this._locked
+							? this.voiceChannelOverwrites(this.currentViewerIds())
+							: undefined,
 					});
 					this.additionalVoiceChannelIds.push(channel.id);
 				}
+				// 作成中に変わったロックの状態と閲覧者を反映する
+				await this.enqueueSync(() => this.applyLock(this.currentViewerIds()));
 			} else if (diff < 0) {
 				const toDelete = this.additionalVoiceChannelIds.splice(diff);
 				await Promise.all(toDelete.map((id) => this.deleteChannelIfExists(id)));
@@ -526,6 +621,26 @@ export class Room {
 			}
 		})();
 	}
+}
+
+/**
+ * チャンネルの権限の上書きで、権限を個別に許可されているメンバー
+ */
+function memberIdsAllowed(
+	channel: TextChannel | VoiceBasedChannel,
+	permission: bigint,
+): Set<Snowflake> {
+	return new Set(
+		channel.permissionOverwrites.cache
+			.filter(
+				(overwrite) => overwrite.type === OverwriteType.Member && overwrite.allow.has(permission),
+			)
+			.map((overwrite) => overwrite.id),
+	);
+}
+
+function hasSameIds(a: Set<Snowflake>, b: Set<Snowflake>): boolean {
+	return a.size === b.size && [...a].every((id) => b.has(id));
 }
 
 /**

@@ -35,6 +35,8 @@ export interface MemberState {
 	name: string;
 	bot: boolean;
 	roleIds: string[];
+	/** サーバーをブーストし始めた日時。ブーストしていなければ null */
+	premiumSince: string | null;
 }
 
 export interface OverwriteState {
@@ -179,12 +181,14 @@ export class FakeDiscordServer {
 			name: "hare",
 			bot: true,
 			roleIds: [],
+			premiumSince: null,
 		});
 		this.members.set(this.ownerId, {
 			id: this.ownerId,
 			name: "owner",
 			bot: false,
 			roleIds: [],
+			premiumSince: null,
 		});
 	}
 
@@ -278,7 +282,7 @@ export class FakeDiscordServer {
 	}
 
 	addMember(name: string, roleIds: string[] = [], bot = false): MemberState {
-		const member = { id: this.nextId(), name, bot, roleIds };
+		const member = { id: this.nextId(), name, bot, roleIds, premiumSince: null };
 		this.members.set(member.id, member);
 		if (this.hasIntent(GatewayIntentBits.GuildMembers)) {
 			this.dispatch("GUILD_MEMBER_ADD", { guild_id: this.guildId, ...this.rawMember(member.id) });
@@ -524,7 +528,15 @@ export class FakeDiscordServer {
 		// Bot には管理者権限を与えないため、見えないチャンネルは操作できない
 		const channelId = request.fullRoute.match(/^\/channels\/(\d+)/)?.[1];
 		const channel = channelId ? this.channels.get(channelId) : undefined;
-		if (channel && !canView(channel, this.guildId, this.botUserId)) {
+		// ボイスチャンネルは、接続できなければ見えていても操作できない
+		const required =
+			channel?.type === ChannelType.GuildVoice
+				? [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect]
+				: [PermissionFlagsBits.ViewChannel];
+		if (
+			channel &&
+			!required.every((permission) => isAllowed(channel, permission, this.guildId, this.botUserId))
+		) {
 			throw this.error(request, RESTJSONErrorCodes.MissingAccess, 403);
 		}
 
@@ -954,7 +966,7 @@ export class FakeDiscordServer {
 			avatar: null,
 			roles: member?.roleIds ?? [],
 			joined_at: new Date(0).toISOString(),
-			premium_since: null,
+			premium_since: member?.premiumSince ?? null,
 			deaf: false,
 			mute: false,
 			flags: 0,
@@ -1170,12 +1182,13 @@ export class InteractionRecord {
 }
 
 /**
- * ユーザーから見たチャンネルの閲覧可否
+ * チャンネルでユーザーに権限があるか
  * Discord と同じく、権限の上書きを @everyone・メンバーのロールすべて・メンバー個別の順に、それぞれ拒否のあとに許可を当てて評価する
  * ロールの権限は評価しない
  */
-export function canView(
+export function isAllowed(
 	channel: ChannelState,
+	permission: bigint,
 	everyoneId: string,
 	memberId: string,
 	roleIds: string[] = [],
@@ -1183,16 +1196,16 @@ export function canView(
 	const overwritesOf = (type: OverwriteType, ids: string[]) =>
 		channel.overwrites.filter((item) => item.type === type && ids.includes(item.id));
 
-	let visible = true;
+	let allowed = true;
 	for (const overwrites of [
 		overwritesOf(OverwriteType.Role, [everyoneId]),
 		overwritesOf(OverwriteType.Role, roleIds),
 		overwritesOf(OverwriteType.Member, [memberId]),
 	]) {
-		if (overwrites.some((item) => item.deny & PermissionFlagsBits.ViewChannel)) visible = false;
-		if (overwrites.some((item) => item.allow & PermissionFlagsBits.ViewChannel)) visible = true;
+		if (overwrites.some((item) => item.deny & permission)) allowed = false;
+		if (overwrites.some((item) => item.allow & permission)) allowed = true;
 	}
-	return visible;
+	return allowed;
 }
 
 function parseOverwrite(raw: unknown): OverwriteState {

@@ -13,6 +13,8 @@ export interface RoomData {
 	ownerId?: Snowflake;
 	gameId: Snowflake;
 	reserved: boolean;
+	// ないデータは、ロックしていないものとして扱う
+	locked?: boolean;
 	createdAt: string;
 	channels: {
 		categoryId: Snowflake;
