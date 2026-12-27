@@ -246,7 +246,7 @@ export class Claude {
 				"thinking-binding-controls-2026-08-01",
 				// MCP サーバーが返したツールの一覧を会話に記録し、会話の途中でツールが変わらないようにする
 				// 記録した一覧を含む会話は、この beta なしでは送れないので、MCP サーバーを使わないときも付ける
-				"mcp-client-2026-09-15",
+				"mcp-client-2026-11-21",
 			],
 			fallbacks: "default",
 			output_config: { effort: "low" },
