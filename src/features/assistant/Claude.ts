@@ -107,6 +107,7 @@ ${hasServerTools ? "- サーバー固有の事実: サーバーのツールで�
 - 書式: DiscordのMarkdownを内容に合わせて使う`;
 }
 
+const MODEL = "claude-opus-5-6";
 // 要約の指示
 // ツールを渡していると、要約の途中でツールを呼んで要約に失敗することがあるので、ツールを呼ばないように指示する
 // 指示はドキュメントの例に合わせる
@@ -155,7 +156,6 @@ export function claudeApi(apiKey: string): ClaudeApi {
 export class Claude {
 	constructor(
 		private createMessage: CreateMessage,
-		private model: string,
 		// サーバー固有の情報を返す MCP サーバーの URL
 		private mcpUrl?: string,
 	) {}
@@ -238,7 +238,7 @@ export class Claude {
 		mcpUrl: string | undefined,
 	): MessageCreateParams {
 		return {
-			model: this.model,
+			model: MODEL,
 			max_tokens: 16000,
 			betas: [
 				"server-side-fallback-2026-07-01",

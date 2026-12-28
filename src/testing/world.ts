@@ -107,7 +107,6 @@ export class World {
 			viewerRoleIds: [this.viewerRole.id],
 			assistant: this.claude && {
 				anthropicApiKey: "key",
-				model: "test-model",
 				mcpUrl: this.mcpUrl,
 			},
 		};
